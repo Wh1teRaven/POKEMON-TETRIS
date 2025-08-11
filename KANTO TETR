@@ -1,0 +1,367 @@
+// FILE: README.md
+# Pokémon-themed Tetris (First Gen) — Single-file React App
+
+This is a single-file React + Tailwind Tetris app scaffold themed around Gen 1 Pokémon gym leaders (for 8 difficulty levels). It is fan-made and intended as a learning / hobby project. **You must obtain any music or artwork licenses from the rightsholders (Nintendo/Game Freak).**
+
+What this document contains:
+- `App.jsx` — full React + Tailwind single-file app you can drop into a Vite or Create React App project.
+- `package.json` — example dependencies.
+- `README` with instructions to run locally, push to GitHub, and deploy to Vercel.
+
+---
+
+## FILE: package.json
+```json
+{
+  "name": "pokemon-tetris",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "tailwindcss": "^4.0.0",
+    "postcss": "^8.0.0",
+    "autoprefixer": "^10.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  }
+}
+```
+
+---
+
+## FILE: App.jsx
+```jsx
+import React, { useState, useEffect, useRef } from 'react'
+
+// Simple Tetris implementation (single-file)
+// - Grid of 20 rows x 10 cols
+// - Basic tetromino shapes
+// - Levels: 1..8 mapped to Kanto gym leaders
+// - Themes: color palette, background text
+// - Music: placeholders (you must provide mp3 loops in /public/music)
+
+const ROWS = 20
+const COLS = 10
+const INITIAL_DROP_INTERVAL = 800 // ms for level 1
+
+const GYM_LEADERS = [
+  { name: 'Brock', city: 'Pewter', type: 'Rock', theme: { bg: 'bg-stone-200', color: '#c0b283' } },
+  { name: 'Misty', city: 'Cerulean', type: 'Water', theme: { bg: 'bg-cyan-100', color: '#63b3ed' } },
+  { name: 'Lt. Surge', city: 'Vermilion', type: 'Electric', theme: { bg: 'bg-yellow-100', color: '#f6e05e' } },
+  { name: 'Erika', city: 'Celadon', type: 'Grass', theme: { bg: 'bg-green-100', color: '#68d391' } },
+  { name: 'Koga', city: 'Fuchsia', type: 'Poison', theme: { bg: 'bg-purple-100', color: '#9f7aea' } },
+  { name: 'Sabrina', city: 'Saffron', type: 'Psychic', theme: { bg: 'bg-pink-100', color: '#f687b3' } },
+  { name: 'Blaine', city: 'Cinnabar', type: 'Fire', theme: { bg: 'bg-orange-100', color: '#f6ad55' } },
+  { name: 'Giovanni', city: 'Viridian', type: 'Ground', theme: { bg: 'bg-gray-200', color: '#a0aec0' } }
+]
+
+// Tetromino definitions (matrix form)
+const TETROMINOES = {
+  I: {
+    shape: [[1,1,1,1]],
+    color: '#00d4ff'
+  },
+  J: { shape: [[1,0,0],[1,1,1]], color: '#2f86eb' },
+  L: { shape: [[0,0,1],[1,1,1]], color: '#ff9f1c' },
+  O: { shape: [[1,1],[1,1]], color: '#ffd166' },
+  S: { shape: [[0,1,1],[1,1,0]], color: '#06d6a0' },
+  T: { shape: [[0,1,0],[1,1,1]], color: '#9b5de5' },
+  Z: { shape: [[1,1,0],[0,1,1]], color: '#ff006e' }
+}
+
+function randTetromino() {
+  const keys = Object.keys(TETROMINOES)
+  const k = keys[Math.floor(Math.random()*keys.length)]
+  const def = TETROMINOES[k]
+  return { type: k, matrix: def.shape.map(r => r.slice()), color: def.color }
+}
+
+function rotate(matrix) {
+  // rotate clockwise
+  const m = matrix
+  const rows = m.length, cols = m[0].length
+  const res = Array.from({length: cols}, () => Array(rows).fill(0))
+  for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) res[c][rows-1-r] = m[r][c]
+  return res
+}
+
+function createEmptyGrid() {
+  return Array.from({length: ROWS}, () => Array(COLS).fill(null))
+}
+
+export default function App(){
+  const [grid, setGrid] = useState(createEmptyGrid())
+  const [pos, setPos] = useState({x:3,y:0})
+  const [current, setCurrent] = useState(randTetromino())
+  const [next, setNext] = useState(randTetromino())
+  const [score, setScore] = useState(0)
+  const [level, setLevel] = useState(1)
+  const [lines, setLines] = useState(0)
+  const [gameOver, setGameOver] = useState(false)
+  const [dropInterval, setDropInterval] = useState(INITIAL_DROP_INTERVAL)
+  const [isPaused, setIsPaused] = useState(false)
+  const dropRef = useRef(null)
+  const audioRef = useRef(null)
+
+  useEffect(()=>{
+    // adjust speed by level
+    const newInterval = Math.max(100, INITIAL_DROP_INTERVAL - (level-1)*90)
+    setDropInterval(newInterval)
+  },[level])
+
+  useEffect(()=>{
+    function handleKey(e){
+      if(gameOver) return
+      if(e.key === 'ArrowLeft') move(-1)
+      else if(e.key === 'ArrowRight') move(1)
+      else if(e.key === 'ArrowDown') dropOne()
+      else if(e.key === 'ArrowUp') rotatePiece()
+      else if(e.key === ' ') hardDrop()
+      else if(e.key === 'p') setIsPaused(p=>!p)
+    }
+    window.addEventListener('keydown', handleKey)
+    return ()=> window.removeEventListener('keydown', handleKey)
+  },[current,pos,grid,gameOver])
+
+  useEffect(()=>{
+    if(isPaused || gameOver) return
+    const id = setInterval(()=>{
+      dropOne()
+    }, dropInterval)
+    dropRef.current = id
+    return ()=> clearInterval(id)
+  },[dropInterval, isPaused, gameOver, current, pos, grid])
+
+  function collide(matrix, x, y, board){
+    for(let r=0;r<matrix.length;r++){
+      for(let c=0;c<matrix[0].length;c++){
+        if(matrix[r][c]){
+          const newY = y + r
+          const newX = x + c
+          if(newX < 0 || newX >= COLS || newY >= ROWS) return true
+          if(newY>=0 && board[newY][newX]) return true
+        }
+      }
+    }
+    return false
+  }
+
+  function placePiece(matrix, x, y, board, color){
+    const newBoard = board.map(row => row.slice())
+    for(let r=0;r<matrix.length;r++){
+      for(let c=0;c<matrix[0].length;c++){
+        if(matrix[r][c]){
+          const newY = y + r
+          const newX = x + c
+          if(newY>=0 && newY<ROWS && newX>=0 && newX<COLS) newBoard[newY][newX] = color
+        }
+      }
+    }
+    return newBoard
+  }
+
+  function clearLines(board){
+    const newBoard = []
+    let cleared = 0
+    for(let r=0;r<ROWS;r++){
+      if(board[r].every(cell=>cell!==null)){
+        cleared++
+      } else newBoard.push(board[r])
+    }
+    while(newBoard.length < ROWS) newBoard.unshift(Array(COLS).fill(null))
+    return {board:newBoard, cleared}
+  }
+
+  function commitPiece(){
+    const newBoard = placePiece(current.matrix, pos.x, pos.y, grid, current.color)
+    const {board:boardAfter, cleared} = clearLines(newBoard)
+    if(cleared>0){
+      const addScore = [0,40,100,300,1200][cleared] || cleared*100
+      setScore(s=>s+addScore*level)
+      setLines(l=>l+cleared)
+      // every 10 lines, level up
+      setLevel(lv=>{
+        const newLv = Math.min(8, Math.floor((lines+cleared)/10)+1)
+        return newLv
+      })
+      setGrid(boardAfter)
+    } else {
+      setGrid(newBoard)
+    }
+    // spawn next
+    const incoming = next
+    const spawnX = Math.floor((COLS - incoming.matrix[0].length)/2)
+    const spawnY = -1
+    if(collide(incoming.matrix, spawnX, spawnY, boardAfter || newBoard)){
+      // game over
+      setGameOver(true)
+      setIsPaused(false)
+      return
+    }
+    setCurrent(incoming)
+    setPos({x:spawnX,y:spawnY})
+    setNext(randTetromino())
+  }
+
+  function move(dir){
+    if(gameOver) return
+    const nx = pos.x + dir
+    if(!collide(current.matrix, nx, pos.y, grid)) setPos(p=>({...p, x: nx}))
+  }
+
+  function rotatePiece(){
+    const rotated = rotate(current.matrix)
+    if(!collide(rotated, pos.x, pos.y, grid)) setCurrent(c=>({...c, matrix: rotated}))
+  }
+
+  function dropOne(){
+    if(gameOver) return
+    const ny = pos.y + 1
+    if(!collide(current.matrix, pos.x, ny, grid)){
+      setPos(p=>({...p, y: ny}))
+    } else {
+      commitPiece()
+    }
+  }
+
+  function hardDrop(){
+    let ny = pos.y
+    while(!collide(current.matrix, pos.x, ny+1, grid)) ny++
+    setPos(p=>({...p, y: ny}))
+    commitPiece()
+  }
+
+  function restart(){
+    setGrid(createEmptyGrid())
+    setPos({x:3,y:0})
+    setCurrent(randTetromino())
+    setNext(randTetromino())
+    setScore(0); setLevel(1); setLines(0); setGameOver(false); setIsPaused(false)
+  }
+
+  // theme info for current level
+  const theme = GYM_LEADERS[Math.max(0, Math.min(7, level-1))].theme
+
+  // audio control
+  useEffect(()=>{
+    if(audioRef.current){
+      audioRef.current.pause()
+      audioRef.current.currentTime = 0
+      if(!isPaused && !gameOver) audioRef.current.play().catch(()=>{})
+    }
+  },[level,isPaused,gameOver])
+
+  return (
+    <div className={`min-h-screen p-6 ${theme.bg} flex items-start justify-center`}>
+      <div className="max-w-4xl w-full grid grid-cols-3 gap-4">
+        <div className="col-span-2 p-4 bg-white/80 rounded-2xl shadow-lg">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h1 className="text-2xl font-bold">Pokémon Gen1 — Tetris</h1>
+              <div className="text-sm">Level {level} — {GYM_LEADERS[level-1].name} ({GYM_LEADERS[level-1].type})</div>
+            </div>
+            <div className="flex gap-2">
+              <button className="px-3 py-1 rounded bg-gray-200" onClick={()=>setIsPaused(p=>!p)}>{isPaused? 'Resume':'Pause'}</button>
+              <button className="px-3 py-1 rounded bg-red-300" onClick={restart}>Restart</button>
+            </div>
+          </div>
+
+          <div className="flex gap-4">
+            <div className="board" style={{width: 10*26, height: 20*26, background:'#0f172a', padding:4}}>
+              {/* grid rendering */}
+              <div style={{display:'grid', gridTemplateColumns:`repeat(${COLS},26px)`, gap:2}}>
+                {grid.map((row, rIdx)=> row.map((cell, cIdx)=>{
+                  // check if current piece occupies
+                  let occupied = cell
+                  const localR = rIdx - pos.y
+                  const localC = cIdx - pos.x
+                  if(localR>=0 && localC>=0 && current.matrix[localR] && current.matrix[localR][localC]) occupied = current.color
+                  return (
+                    <div key={`${rIdx}-${cIdx}`} style={{width:26, height:26, background: occupied || '#0b1220', borderRadius:4}} />
+                  )
+                }))}
+              </div>
+            </div>
+
+            <div className="w-40 p-2 rounded bg-white/90">
+              <div className="mb-2"><strong>Next</strong></div>
+              <div className="mb-4" style={{display:'grid', gridTemplateColumns:`repeat(4,20px)`, gap:4}}>
+                {/* render next in small box */}
+                {Array.from({length:4}).map((_,r)=>
+                  Array.from({length:4}).map((__,c)=>{
+                    const m = next.matrix
+                    const val = (m[r] && m[r][c]) ? next.color : null
+                    return <div key={`n-${r}-${c}`} style={{width:20,height:20, background: val||'#101828', borderRadius:3}} />
+                  })
+                )}
+              </div>
+
+              <div className="text-sm">Score: {score}</div>
+              <div className="text-sm">Lines: {lines}</div>
+              <div className="text-sm">Drop speed: {Math.round(dropInterval)}ms</div>
+            </div>
+          </div>
+
+          <div className="mt-4 text-xs text-gray-700">Controls: ← → move, ↑ rotate, ↓ soft drop, space hard drop, P pause. Theme changes every level (8 levels = 8 gym leaders).</div>
+        </div>
+
+        <div className="col-span-1 p-4 bg-white/80 rounded-2xl shadow-lg">
+          <h2 className="font-semibold">Gym Leaders / Levels</h2>
+          <ol className="list-decimal pl-6 mt-2 text-sm">
+            {GYM_LEADERS.map((g,i)=> (
+              <li key={g.name} className="mb-2">
+                <div className="font-medium">{i+1}. {g.name} — {g.city}</div>
+                <div className="text-xs">Type: {g.type}</div>
+              </li>
+            ))}
+          </ol>
+
+          <div className="mt-3">
+            <strong>Music</strong>
+            <div className="text-xs mt-1">Place your chiptune / loop files in <code>/public/music</code> and name them <code>level1.mp3</code> ... <code>level8.mp3</code>. The app will attempt to play the current level's file automatically.
+            </div>
+          </div>
+
+          <div className="mt-4 text-xs text-gray-600">Notes: This project intentionally uses color themes and names only. If you plan to publish or distribute, check copyrights for music and artwork (Nintendo / Game Freak).</div>
+
+        </div>
+      </div>
+
+      {/* background audio element - not included by default, user must supply files in public/music */}
+      <audio ref={audioRef} src={`/music/level${level}.mp3`} loop />
+    </div>
+  )
+}
+```
+
+---
+
+## How to run locally (quick)
+1. Create a new Vite React project or use the provided `package.json`.
+2. Put `App.jsx` into `src/App.jsx` and import it from `src/main.jsx` (standard Vite template).
+3. Install deps: `npm install` then `npm run dev`.
+4. Add music loops to `public/music/level1.mp3` ... `level8.mp3` (optional). If missing, audio will silently fail.
+
+## Deploy to GitHub + Vercel (quick steps)
+1. Create a GitHub repo and push the project.
+2. In Vercel, "New Project" → Import from GitHub → select repo → Deploy (Vercel auto-detects Vite / React). Use default build command (`npm run build`) and output directory `dist`.
+
+## Licensing & assets (important)
+- Do NOT include Nintendo/Game Freak original music or official sprites without permission.
+- Use chiptune re-creations you create yourself or find permissively licensed remixes (CC0/CC-BY) and credit appropriately.
+
+---
+
+If you'd like, I can:
+- generate a full repo structure as a zip you can download,
+- add placeholder chiptune files (synth loops) you can use, or
+- expand the game mechanics (hold piece, wall kicks, SRS rotation, scoring polish, mobile controls, sprite / pixel art UI).
+
+Tell me which you'd like next and I'll update the project accordingly.
